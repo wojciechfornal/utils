@@ -1,0 +1,39 @@
+{
+  "name": "mdwiki2snapshot",
+  "version": "0.1.0",
+  "description": "CLI utility to snapshot markdown wikis",
+  "bin": {
+    "mdwiki2snapshot": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx src/cli.ts",
+    "sync-version": "node scripts/sync-version.mjs",
+    "prebuild": "npm run sync-version",
+    "build": "tsc && chmod +x dist/cli.js",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist",
+    "preversion": "npm run typecheck",
+    "version": "npm run sync-version && git add src/version.ts",
+    "postversion": "npm run build",
+    "prepack": "npm run build"
+  },
+  "keywords": [
+    "markdown",
+    "wiki",
+    "snapshot"
+  ],
+  "author": "Wojciech Fornal",
+  "license": "ISC",
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
