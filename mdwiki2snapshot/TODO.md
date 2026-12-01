@@ -2,7 +2,7 @@ First of all, why am I posting this here instead of in a GitHub issue or somethi
 
 # Current
 
-TODO: Add memory consumption telemetry
+TODO: Composing final output
 
 # Next
 
@@ -17,6 +17,8 @@ TODO: Size guardrails: Report per-folder word counts and warn if the snapshot ap
 
 TODO: Add files parsed and size telemetry
 
+TODO: Add memory consumption telemetry
+
 TODO: Add ability to make snapshot of only one section (top level directories)
 
 TODO: Add runtime validation library (Zod or TypeBox)
@@ -29,9 +31,13 @@ TODO: Configure hard stop when words count and/or size exceeds limits
 
 TODO: Idea: How about some configuration next to or inside Wiki so that the tool can group docs into multiple files
 
+TODO: Sorting could work in two modes: lexicographical or numeric-aware (where file-10 actually sorts after file-2)
+
 
 the further into the forest, the more trees, it seems...
 
 # Done
 
 DONE: Add execution time telemetry
+
+DONE: Add recursive Wiki Markdown file discovery and deterministic sorting
