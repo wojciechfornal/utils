@@ -22,7 +22,13 @@ import { VERSION } from "./version.js";
 // Globals, consts etc.
 
 // My current convention is that non-content stuff, metadata etc. created by me is kept in folders starting with underscore
-const IGNORED_DIRS = new Set([".git", ".obsidian", "node_modules", "_agents", "_images"]);
+const IGNORED_DIRS = new Set([
+  ".git",
+  ".obsidian",
+  "node_modules",
+  "_agents",
+  "_images",
+]);
 
 const BYTES_PER_KIB = 1_024;
 const BYTES_PER_MIB = 1_024 * BYTES_PER_KIB;
@@ -57,9 +63,10 @@ interface MemoryTracker {
 
 // Utility functions
 
-function runGit(args: string[], fallback: string): string {
+function runGit(args: string[], cwd: string, fallback: string): string {
   try {
     return execFileSync("git", args, {
+      cwd,
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
@@ -68,10 +75,10 @@ function runGit(args: string[], fallback: string): string {
   }
 }
 
-function getGitMetadata(): GitMetadata {
+function getGitMetadata(wikiDir: string): GitMetadata {
   return {
-    branch: runGit(["rev-parse", "--abbrev-ref", "HEAD"], "n/a"),
-    commitSHA: runGit(["rev-parse", "--short", "HEAD"], "untracked"),
+    branch: runGit(["rev-parse", "--abbrev-ref", "HEAD"], wikiDir, "n/a"),
+    commitSHA: runGit(["rev-parse", "--short", "HEAD"], wikiDir, "untracked"),
   };
 }
 
@@ -113,23 +120,24 @@ async function collectMarkdownFiles(
   dir: string,
   excludedAbsolutePath: string,
 ): Promise<string[]> {
-
   const entries = await readdir(dir, { withFileTypes: true });
   const results: string[] = [];
 
   for (const entry of entries) {
-
     const fullPath = path.join(dir, entry.name);
 
     if (entry.isDirectory()) {
       if (!IGNORED_DIRS.has(entry.name)) {
-        const nested = await collectMarkdownFiles(fullPath, excludedAbsolutePath);
+        const nested = await collectMarkdownFiles(
+          fullPath,
+          excludedAbsolutePath,
+        );
         results.push(...nested);
       }
       continue;
     }
 
-    if (!entry.isFile() || !entry.name.toLocaleLowerCase().endsWith('.md')) {
+    if (!entry.isFile() || !entry.name.toLocaleLowerCase().endsWith(".md")) {
       continue;
     }
 
@@ -138,11 +146,9 @@ async function collectMarkdownFiles(
     }
 
     results.push(fullPath);
-
   }
 
   return results;
-
 }
 
 /**
@@ -159,6 +165,10 @@ function toPosixPath(filePath: string): string {
   return filePath.split(path.sep).join("/");
 }
 
+function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error && typeof error.code === 'string';
+}
+
 // main entry point
 
 async function main(): Promise<void> {
@@ -166,35 +176,92 @@ async function main(): Promise<void> {
   let succeeded = false;
 
   const wikiDir = process.argv[2] ?? ".";
-  const outFile = process.argv[3] ?? "wiki-snapshot.md";
+  const projectName = path.basename(wikiDir);
+  const outFile = process.argv[3] ?? `${projectName}.md`;
 
   console.log(`${PROGRAM_NAME} ${VERSION}`);
-  console.log(styleText('dim', `Reading Wiki at ${wikiDir}`));
+  console.log();
+  console.log(styleText("dim", `Reading Wiki at ${wikiDir}`));
 
   try {
-    
     const dirStat = await stat(wikiDir);
     const excludedOutPath = path.resolve(outFile);
     const rawFiles = await collectMarkdownFiles(wikiDir, excludedOutPath);
-    
+
     if (rawFiles.length === 0) {
-      console.error(styleText('red', `Error: No Markdown files found in ${wikiDir}`));
+      console.error(
+        styleText("red", `Error: No Markdown files found in ${wikiDir}`),
+      );
     }
-    
-    console.log(styleText('dim', `${rawFiles.length} files found`));
+
+    // console.log(styleText("dim", `${rawFiles.length} files found`));
 
     const files = deterministicSort(
-      rawFiles.map((file) => toPosixPath(path.relative(process.cwd(), file))),
+      rawFiles.map((file) => toPosixPath(path.relative(wikiDir, file))),
+    );
+
+    const { branch, commitSHA } = getGitMetadata(path.resolve(wikiDir));
+    const generatedAt =
+      new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC";
+
+    console.log(styleText('dim', `${projectName} -- Read-Only Wiki Snapshot`));
+    console.log(styleText('dim', `Generated: ${generatedAt}`));
+    console.log(styleText("dim", `Git branch: ${branch}`));
+    console.log(styleText("dim", `Git commit: ${commitSHA}`));
+    console.log();
+
+    const sections: string[] = [
+      `# ${projectName} -- Read-Only Wiki Snapshot`,
+      "---",
+      `Generated: ${generatedAt}`,
+      `Git Branch: ${branch}`,
+      `Git Commit: ${commitSHA}`,
+      `Source Directory: ${toPosixPath(wikiDir)}`,
+      "---",
+      "",
+      "## Include files:",
+      ...files.map((file) => `- '${file}'`),
+    ];
+
+    const contents = await Promise.all(
+      files.map((file) => readFile(path.join(wikiDir, file), "utf-8")),
+    );
+
+    if (contents && contents.length) {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const body = contents[i]?.trimEnd() ?? 'n/a';
+        sections.push(
+          "---",
+          "",
+          `<!-- SOURCE_FILE: ${file} -->`,
+          `## File: \`${file}\``,
+          "",
+          body,
+          "",
+        );
+      }
+    }
+
+    const output = sections.join("\n") + "\n";
+    await writeFile(outFile, output, "utf-8");
+
+    const wordCount = output.trim().split(/\s+/).length;
+    console.log(
+      `Created ${outFile} (${files.length} files, ${wordCount.toLocaleString("en-US")} words).`,
     );
 
     succeeded = true;
-
   } catch (error: unknown) {
     if (error instanceof CLIError) {
-
+      console.error(styleText('red', error.message));
+    } else if (isErrnoException(error) && error.code === 'ENOENT') {
+      const errorPath = error.path ?? wikiDir;
+      console.error(styleText("red", `The path '${errorPath}' does not exist`));
     } else if (error instanceof Error) {
-      // stat throws ENOENT
-      console.error(styleText('red', `The path '${wikiDir}' does not exist`));
+      console.error(styleText("red", error.message));
+    } else {
+      console.error(styleText("red", String(error)));
     }
     process.exitCode = 1;
   } finally {
