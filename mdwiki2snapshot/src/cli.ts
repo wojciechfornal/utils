@@ -21,7 +21,8 @@ import { VERSION } from "./version.js";
 
 // Globals, consts etc.
 
-const IGNORED_DIRS = new Set([".git", ".obsidian", "node_modules"]);
+// My current convention is that non-content stuff, metadata etc. created by me is kept in folders starting with underscore
+const IGNORED_DIRS = new Set([".git", ".obsidian", "node_modules", "_agents", "_images"]);
 
 const BYTES_PER_KIB = 1_024;
 const BYTES_PER_MIB = 1_024 * BYTES_PER_KIB;
@@ -35,20 +36,23 @@ const PROGRAM_NAME = "wikimd2snapshot";
 
 // Types and Interfaces
 
+class CLIError extends Error {}
+
 interface GitMetadata {
   branch: string;
   commitSHA: string;
 }
 
 interface MemorySnapshot {
-    peakRssBytes: number;
-    peakHeapUsedBytes: number;
-    endHeapUsedBytes: number;
-    endHeapTotalBytes: number;
+  peakRssBytes: number;
+  peakHeapUsedBytes: number;
+  endHeapUsedBytes: number;
+  endHeapTotalBytes: number;
 }
+
 interface MemoryTracker {
-    sample(): void;
-    finish(): MemorySnapshot;
+  sample(): void;
+  finish(): MemorySnapshot;
 }
 
 // Utility functions
@@ -85,48 +89,119 @@ function formatDuration(elapsedNs: bigint): string {
 }
 
 function formatBytes(bytes: number): string {
+  if (bytes < BYTES_PER_KIB) {
+    return `${bytes} B`;
+  }
 
-    if (bytes < BYTES_PER_KIB) {
-        return `${bytes} B`;
+  if (bytes < BYTES_PER_MIB) {
+    return `${(bytes / BYTES_PER_KIB).toFixed(2)} KiB`;
+  }
+
+  if (bytes < BYTES_PER_GIB) {
+    return `${(bytes / BYTES_PER_MIB).toFixed(2)} MiB`;
+  }
+
+  return `${(bytes / BYTES_PER_GIB).toFixed(2)} GiB`;
+}
+
+/**
+ * Recursively collects Markdown files for further ingestion.
+ * @param dir The directory with Wiki
+ * @param excludedAbsolutePath Prevent reading the output file
+ */
+async function collectMarkdownFiles(
+  dir: string,
+  excludedAbsolutePath: string,
+): Promise<string[]> {
+
+  const entries = await readdir(dir, { withFileTypes: true });
+  const results: string[] = [];
+
+  for (const entry of entries) {
+
+    const fullPath = path.join(dir, entry.name);
+
+    if (entry.isDirectory()) {
+      if (!IGNORED_DIRS.has(entry.name)) {
+        const nested = await collectMarkdownFiles(fullPath, excludedAbsolutePath);
+        results.push(...nested);
+      }
+      continue;
     }
 
-    if (bytes < BYTES_PER_MIB) {
-        return `${(bytes / BYTES_PER_KIB).toFixed(2)} KiB`;
+    if (!entry.isFile() || !entry.name.toLocaleLowerCase().endsWith('.md')) {
+      continue;
     }
 
-    if (bytes < BYTES_PER_GIB) {
-        return `${(bytes / BYTES_PER_MIB).toFixed(2)} MiB`;
+    if (path.resolve(fullPath) === excludedAbsolutePath) {
+      continue;
     }
 
-    return `${(bytes / BYTES_PER_GIB).toFixed(2)} GiB`;
+    results.push(fullPath);
 
+  }
+
+  return results;
+
+}
+
+/**
+ * Raw lexicographical sorting for consistent results.
+ * For now it is best to zero pad numbers (eg. file-002 instead of file-2).
+ * @param paths Wiki files paths
+ * @returns Wiki files paths sorted
+ */
+function deterministicSort(paths: string[]): string[] {
+  return [...paths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function toPosixPath(filePath: string): string {
+  return filePath.split(path.sep).join("/");
 }
 
 // main entry point
 
 async function main(): Promise<void> {
-  
   const startNs = process.hrtime.bigint();
   let succeeded = false;
 
+  const wikiDir = process.argv[2] ?? ".";
+  const outFile = process.argv[3] ?? "wiki-snapshot.md";
+
+  console.log(`${PROGRAM_NAME} ${VERSION}`);
+  console.log(styleText('dim', `Reading Wiki at ${wikiDir}`));
+
   try {
+    
+    const dirStat = await stat(wikiDir);
+    const excludedOutPath = path.resolve(outFile);
+    const rawFiles = await collectMarkdownFiles(wikiDir, excludedOutPath);
+    
+    if (rawFiles.length === 0) {
+      console.error(styleText('red', `Error: No Markdown files found in ${wikiDir}`));
+    }
+    
+    console.log(styleText('dim', `${rawFiles.length} files found`));
 
-    const wikiDir = process.argv[2] ?? ".";
-    const outFile = process.argv[3] ?? "wiki-snapshot.md";
-
-    console.log(`${PROGRAM_NAME} ${VERSION}`);
-    console.log(`Reading Wiki at ${wikiDir}`);
+    const files = deterministicSort(
+      rawFiles.map((file) => toPosixPath(path.relative(process.cwd(), file))),
+    );
 
     succeeded = true;
 
+  } catch (error: unknown) {
+    if (error instanceof CLIError) {
+
+    } else if (error instanceof Error) {
+      // stat throws ENOENT
+      console.error(styleText('red', `The path '${wikiDir}' does not exist`));
+    }
+    process.exitCode = 1;
   } finally {
-
     const elapsedNs = process.hrtime.bigint() - startNs;
-    const label = succeeded ? 'Completed' : 'Failed';
-    console.log(styleText('dim', `${label} in ${formatDuration(elapsedNs)}`));
-
-  }  
-
+    const label = succeeded ? "Completed" : "Failed";
+    console.log(styleText("dim", `${label} in ${formatDuration(elapsedNs)}`));
+  }
 }
 
 main().catch((error: unknown) => {

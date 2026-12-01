@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Recursive Markdown (`.md`) file discovery (`collectMarkdownFiles`) that skips ignored directories and excludes the resolved output file path
+- POSIX path normalization (`toPosixPath`) and deterministic path sorting (`deterministicSort`)
+- Wiki directory existence check, empty-result error reporting, found file count output, and initial `CLIError` / error handling in `src/cli.ts`
+
+### Changed
+
+- Expanded ignored directories in `src/cli.ts` to also exclude `_agents` and `_images`
+- Styled status and file-count CLI output with dimmed text
+
 ## [0.1.0] - 2026-11-30
 
 ### Added
